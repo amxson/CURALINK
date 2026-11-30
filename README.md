@@ -1,5 +1,7 @@
 # CuraLink
 
+[Open the live app](https://curalink.vercel.app/)
+
 Doctor appointment and care coordination platform using React, TypeScript, Express, and MongoDB.
 
 ## Features
