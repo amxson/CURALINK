@@ -38,7 +38,12 @@ const specializations = [
     MIDDLEWARE
 =========================== */
 app.use(cors({
-  origin: ["http://localhost:3000", "https://curalink.vercel.app", process.env.CLIENT_URL].filter(Boolean),
+  origin: [
+    "http://localhost:3000",
+    "https://curalink.vercel.app",
+    "https://curalink.amarasfaw.com",
+    process.env.CLIENT_URL,
+  ].filter(Boolean),
   credentials: true,
 }));
 
