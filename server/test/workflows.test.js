@@ -73,3 +73,37 @@ test('demo data contains linked records and distinct hashed login credentials', 
  assert.equal(data.appointments.filter(a=>a.status==='Completed').length,28);
  assert.ok(await require('bcrypt').compare(data.accounts[0].password,data.users[0].password));
 });
+
+test('access rules: no self-made doctors, private records, single-use reset links', {timeout:180000}, async () => {
+  const db = await MongoMemoryServer.create();
+  await mongoose.connect(db.getUri());
+  const app = require('../server');
+  const User = require('../models/userModel');
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}/api/`;
+  const call = async (path, method='GET', body, auth) => {
+    const r = await fetch(base + path, {method, headers:{'Content-Type':'application/json', ...(auth ? {Authorization:`Bearer ${auth}`} : {})}, ...(body ? {body:JSON.stringify(body)} : {})});
+    const t = await r.text(); let data; try {data=JSON.parse(t);} catch {data=t;}
+    return {status:r.status, data};
+  };
+  const sign = (u) => jwt.sign({userId:String(u._id), role:u.role}, process.env.JWT_SECRET_KEY);
+  try {
+    const make = (email, role) => User.create({firstname:'Sample',lastname:'Person',email,password:'x-hash-value',role});
+    const [a, b, fake] = [await make('a@example.test','Patient'), await make('b@example.test','Patient'), await make('fake@example.test','Doctor')];
+    assert.equal((await call('user/register','POST',{firstname:'Would',lastname:'Be',email:'d@example.test',password:'Testpass123',role:'Doctor'})).status, 403);
+    assert.equal((await call('user/getallusers','GET',null,sign(a))).status, 403);
+    assert.equal((await call('user/getuser/'+b._id,'GET',null,sign(a))).status, 403);
+    assert.equal((await call('user/getuser/'+a._id,'GET',null,sign(a))).data.password, undefined);
+    assert.equal((await call('lab/patient/'+a._id,'GET',null,sign(fake))).status, 403);
+    assert.equal((await call('user/resetpassword/'+b._id+'/'+sign(a),'POST',{password:'Changed123'})).status, 400);
+    const link = jwt.sign({id:String(a._id)}, process.env.JWT_SECRET_KEY + a.password);
+    assert.equal((await call(`user/resetpassword/${a._id}/${link}`,'POST',{password:'Changed123'})).status, 200);
+    assert.equal((await call(`user/resetpassword/${a._id}/${link}`,'POST',{password:'Again12345'})).status, 400);
+    const Appointment = require('../models/appointmentModel');
+    const mine = await Appointment.create({userId:a._id, doctorId:b._id, date:'2027-01-15', time:'10:00'});
+    const theirs = await Appointment.create({userId:b._id, doctorId:fake._id, date:'2027-01-15', time:'11:00'});
+    assert.equal((await call('appointment/status','PUT',{appointid:String(mine._id),status:'Accepted'},sign(a))).status, 403);
+    await call('appointment/opd/status','PATCH',{appointid:String(mine._id),appointmentId:String(theirs._id),status:'Cancelled'},sign(a));
+    assert.equal((await Appointment.findById(theirs._id)).status, 'Pending');
+  } finally {await new Promise(resolve=>server.close(resolve)); await mongoose.disconnect(); await db.stop();}
+});

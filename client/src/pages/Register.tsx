@@ -101,7 +101,7 @@ const Register: React.FC = () => {
       if (error.response?.status === 409) {
         toast.error("User already exists with this email");
       } else {
-        toast.error(`Registration failed: ${error.message}`);
+        toast.error(`Registration failed: ${error.response?.data || error.message}`);
       }
     }
   };
@@ -175,7 +175,6 @@ const Register: React.FC = () => {
                   className="form-input"
                 >
                   <option value="">Select Role</option>
-                  <option value="Doctor">Doctor</option>
                   <option value="Patient">Patient</option>
                 </select>
 

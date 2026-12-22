@@ -59,6 +59,9 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+// Never send password hashes to clients, including through populate().
+userSchema.set("toJSON", { transform: (doc, ret) => { delete ret.password; return ret; } });
+
 const User = mongoose.model("User", userSchema);
 
 module.exports = User;

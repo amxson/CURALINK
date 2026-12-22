@@ -6,13 +6,17 @@ const Appointment = require("../models/appointmentModel");
 const nodemailer = require("nodemailer");
 require("dotenv").config();
 
+const text = (value) => typeof value === "string" && value.trim().length > 0;
+const goodPassword = (value) => typeof value === "string" && value.length >= 5 && value.length <= 72;
+const safePicture = (value) => typeof value === "string" && /^(https:\/\/|data:image\/(png|jpe?g|webp|svg\+xml);base64,)/i.test(value);
+const resetSecret = (user) => process.env.JWT_SECRET_KEY + user.password;
+
 // Fetch a single user by ID
 const getuser = async (req, res) => {
   try {
-    console.log("Fetching user with ID:", req.params.id); // Debugging line
+    if (req.user.role !== "Admin" && String(req.params.id) !== String(req.user.userId)) return res.status(403).send("Access denied");
     const user = await User.findById(req.params.id).select("-password");
     if (!user) {
-      console.error("User not found"); // Debugging line
       return res.status(404).send("User not found");
     }
     return res.send(user);
@@ -43,26 +47,10 @@ const getallusers = async (req, res) => {
 const login = async (req, res) => {
   try {
     const { email, password, role } = req.body;
-    console.log("Attempting login with email:", email); // Debugging line
+    if (!text(email) || !text(password)) return res.status(400).send("Email and password are required");
 
-    const user = await User.findOne({ email });
-    if (!user) {
-      console.error("Email does not exist"); // Debugging line
-      return res.status(400).send("Email does not exist");
-    }
-
-    // Check if the role matches
-    // if (user.role !== role) {
-    //   console.error("Role mismatch"); // Debugging line
-    //   return res.status(400).send("Role mismatch");
-    // }
-
-    // Check if the password is correct
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      console.error("Incorrect password"); // Debugging line
-      return res.status(400).send("Incorrect password");
-    }
+    const user = await User.findOne({ email: email.trim() });
+    if (!user || !(await bcrypt.compare(password, user.password))) return res.status(400).send("Incorrect email or password");
 
     // Generate JWT token after successful login
     const token = jwt.sign(
@@ -82,20 +70,15 @@ const login = async (req, res) => {
 const register = async (req, res) => {
   try {
     const { email, password, firstname, lastname, role, pic } = req.body;
-    console.log("Attempting registration with email:", email); // Debugging line
-
-    // Validate input fields
-    if (!email || !password || !firstname || !lastname || !role) {
-      console.error("Registration error: Missing fields"); // Debugging line
-      return res.status(400).send("All fields are required");
-    }
-
-    if (!["Patient", "Doctor"].includes(role)) return res.status(403).send("Use staff management to create staff accounts");
+    if (![email, firstname, lastname].every(text) || !password) return res.status(400).send("All fields are required");
+    // Doctors apply from a patient account and are approved by an admin.
+    if (role !== "Patient") return res.status(403).send("Register as a patient, then apply to become a doctor");
+    if (!goodPassword(password)) return res.status(400).send("Password must be 5 to 72 characters");
+    if (pic && !safePicture(pic)) return res.status(400).send("Invalid profile picture");
 
     // Check for existing email
     const emailPresent = await User.findOne({ email });
     if (emailPresent) {
-      console.error("Email already exists"); // Debugging line
       return res.status(409).send("Email already exists"); // Use 409 Conflict
     }
 
@@ -109,7 +92,7 @@ const register = async (req, res) => {
       email,
       password: hashedPass,
       role,
-      pic
+      pic: pic || undefined
     });
 
     // Save user to database
@@ -122,6 +105,7 @@ const register = async (req, res) => {
     return res.status(201).send("User registered successfully");
   } catch (error) {
     console.error("Error registering user:", error); // Debugging line
+    if (error.name === "ValidationError") return res.status(400).send("Names need at least 3 characters");
     res.status(500).send("Unable to register user");
   }
 };
@@ -134,7 +118,11 @@ const updateprofile = async (req, res) => {
     let updateData = Object.fromEntries(Object.entries(updateFields).filter(([key]) => allowed.includes(key)));
 
 
+    if (updateData.pic === "") delete updateData.pic;
+    if (updateData.pic && !safePicture(updateData.pic)) return res.status(400).send("Invalid profile picture");
+
     if (password) {
+      if (!goodPassword(password)) return res.status(400).send("Password must be 5 to 72 characters");
       const hashedPass = await bcrypt.hash(password, 10);
       updateData.password = hashedPass;
     }
@@ -167,6 +155,8 @@ const changepassword = async (req, res) => {
       console.error("Passwords do not match"); // Debugging line
       return res.status(400).send("Passwords do not match");
     }
+
+    if (!text(currentPassword) || !goodPassword(newPassword)) return res.status(400).send("Password must be 5 to 72 characters");
 
     console.log("Changing password for user ID:", userId); // Debugging line
     const user = await User.findById(userId);
@@ -205,7 +195,7 @@ const deleteuser = async (req, res) => {
     }
 
     await Doctor.findOneAndDelete({ userId });
-    await Appointment.findOneAndDelete({ userId });
+    await Appointment.deleteMany({ $or: [{ userId }, { doctorId: userId }] });
 
     return res.send("User deleted successfully");
   } catch (error) {
@@ -218,65 +208,52 @@ const deleteuser = async (req, res) => {
 const forgotpassword = async (req, res) => {
   try {
     const { email } = req.body;
-    console.log("Processing password reset for email:", email); // Debugging line
-    const user = await User.findOne({ email });
-    if (!user) {
-      console.error("User not found"); // Debugging line
-      return res.status(404).send("User not found");
-    }
+    if (!text(email)) return res.status(400).send("Email is required");
+    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) return res.status(503).send("Password reset email is not configured");
 
-    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET_KEY, { expiresIn: "1h" }); // Changed to 1 hour
+    // Same answer either way, so this cannot be used to discover accounts.
+    const done = () => res.status(200).send("If that account exists, a reset link has been sent");
+    const user = await User.findOne({ email: email.trim() });
+    if (!user) return done();
 
+    // Signing with the current hash makes the link stop working once it is used.
+    const token = jwt.sign({ id: user._id }, resetSecret(user), { expiresIn: "1h" });
     const transporter = nodemailer.createTransport({
       service: "gmail",
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
-      },
+      auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
     });
-
-    const mailOptions = {
+    await transporter.sendMail({
       from: process.env.EMAIL_USER,
-      to: email,
+      to: user.email,
       subject: "Reset Password Link",
       text: `${process.env.CLIENT_URL}/resetpassword/${user._id}/${token}`,
-    };
-
-    transporter.sendMail(mailOptions, (error, info) => {
-      if (error) {
-        console.error("Error sending email:", error); // Debugging line
-        return res.status(500).send("Error sending email");
-      } else {
-        return res.status(200).send("Email sent successfully");
-      }
     });
+    return done();
   } catch (error) {
-    console.error("Error processing password reset:", error); // Debugging line
-    return res.status(500).send("Internal Server Error");
+    console.error("Error processing password reset:", error.message);
+    return res.status(500).send("Unable to send the reset email");
   }
 };
-
 
 // Handle password reset
 const resetpassword = async (req, res) => {
   try {
     const { id, token } = req.params;
     const { password } = req.body;
+    if (!goodPassword(password)) return res.status(400).send("Password must be 5 to 72 characters");
 
-    console.log("Resetting password for user ID:", id); // Debugging line
-    jwt.verify(token, process.env.JWT_SECRET_KEY, async (err, decoded) => {
-      if (err) {
-        console.error("Invalid or expired token:", err); // Debugging line
-        return res.status(400).send("Invalid or expired token");
-      }
+    const invalid = () => res.status(400).send("Invalid or expired token");
+    const user = require("mongoose").isValidObjectId(id) && await User.findById(id);
+    if (!user) return invalid();
+    try {
+      if (jwt.verify(token, resetSecret(user)).id !== String(user._id)) return invalid();
+    } catch { return invalid(); }
 
-      const hashedPassword = await bcrypt.hash(password, 10);
-      await User.findByIdAndUpdate(id, { password: hashedPassword });
-
-      return res.status(200).send("Password reset successfully");
-    });
+    user.password = await bcrypt.hash(password, 10);
+    await user.save({ validateModifiedOnly: true });
+    return res.status(200).send("Password reset successfully");
   } catch (error) {
-    console.error("Error resetting password:", error); // Debugging line
+    console.error("Error resetting password:", error.message);
     return res.status(500).send("Internal Server Error");
   }
 };
@@ -285,6 +262,9 @@ const resetpassword = async (req, res) => {
 const addStaff = async (req, res) => {
   try {
     const { firstname, lastname, email, password, role, specialization, experience, fees } = req.body;
+
+    if (!["Doctor", "Technician"].includes(role)) return res.status(400).send("Invalid staff role");
+    if (![firstname, lastname, email].every(text) || !goodPassword(password)) return res.status(400).send("Name, email and a password of at least 5 characters are required");
 
     // 1. Check if email already exists
     const emailPresent = await User.findOne({ email });

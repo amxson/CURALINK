@@ -7,8 +7,8 @@ const Appointment = require("../models/appointmentModel");
 const getalldoctors = async (req, res) => {
   try {
     let { page = 1, limit = 50, specialization } = req.query;
-    page = parseInt(page);
-    limit = parseInt(limit);
+    page = Math.max(parseInt(page) || 1, 1);
+    limit = Math.min(Math.max(parseInt(limit) || 50, 1), 1000);
 
     // Filter: only doctors, must have userId
     const filter = { isDoctor: true, userId: { $ne: null } };
@@ -20,7 +20,7 @@ const getalldoctors = async (req, res) => {
 
     // Optional search by specialization
     if (specialization) {
-      filter.specialization = { $regex: specialization, $options: "i" };
+      filter.specialization = { $regex: String(specialization).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
     }
 
     // Total docs for pagination
@@ -66,14 +66,14 @@ const getalldoctors = async (req, res) => {
 };
 
 // Other controllers remain the same (getnotdoctors, applyfordoctor, etc.)
+// Pending doctor applications, shown to admins.
 const getnotdoctors = async (req, res) => {
   try {
-    const filter = { isDoctor: false, _id: { $ne: req.user?.userId } };
-    const users = await User.find(filter).select("firstname lastname pic");
-    return res.send(users);
+    const applications = await Doctor.find({ isDoctor: false }).populate("userId", "firstname lastname email pic");
+    return res.send(applications.filter((application) => application.userId));
   } catch (error) {
-    console.error("Error fetching non-doctors:", error);
-    res.status(500).send("Unable to get non-doctors");
+    console.error("Error fetching applications:", error);
+    res.status(500).send("Unable to get applications");
   }
 };
 
@@ -103,8 +103,9 @@ const applyfordoctor = async (req, res) => {
 const acceptdoctor = async (req, res) => {
   try {
     const { id } = req.body;
-    await User.findByIdAndUpdate(id, { isDoctor: true, status: "accepted" });
-    await Doctor.findOneAndUpdate({ userId: id }, { isDoctor: true });
+    const application = await Doctor.findOneAndUpdate({ userId: id }, { isDoctor: true });
+    if (!application) return res.status(404).send("Application not found");
+    await User.findOneAndUpdate({ _id: id, role: { $ne: "Admin" } }, { role: "Doctor", status: "accepted" });
 
     const notification = new Notification({
       userId: id,
@@ -121,8 +122,9 @@ const acceptdoctor = async (req, res) => {
 const rejectdoctor = async (req, res) => {
   try {
     const { id } = req.body;
-    await User.findByIdAndUpdate(id, { isDoctor: false, status: "rejected" });
-    await Doctor.findOneAndDelete({ userId: id });
+    const application = await Doctor.findOneAndDelete({ userId: id, isDoctor: false });
+    if (!application) return res.status(404).send("Application not found");
+    await User.findByIdAndUpdate(id, { status: "rejected" });
 
     const notification = new Notification({
       userId: id,
@@ -139,9 +141,9 @@ const rejectdoctor = async (req, res) => {
 const deletedoctor = async (req, res) => {
   try {
     const { userId } = req.body;
-    await User.findByIdAndUpdate(userId, { isDoctor: false });
+    await User.findOneAndUpdate({ _id: userId, role: "Doctor" }, { role: "Patient" });
     await Doctor.findOneAndDelete({ userId });
-    await Appointment.deleteMany({ userId });
+    await Appointment.updateMany({ doctorId: userId, status: { $in: ["Pending", "Accepted"] } }, { status: "Cancelled" });
     return res.send("Doctor deleted successfully");
   } catch (error) {
     console.error("Error deleting doctor:", error);

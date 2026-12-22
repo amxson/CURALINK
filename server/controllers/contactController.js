@@ -22,7 +22,8 @@ const createContact = async (req, res) => {
   } catch (error) {
 
     // Respond with error message
-    res.status(500).json({ error: `Failed to send contact message: ${error.message}` });
+    console.error("Contact message error:", error.message);
+    res.status(error.name === "ValidationError" ? 400 : 500).json({ error: "Failed to send contact message" });
   }
 };
 
@@ -32,7 +33,8 @@ const getContactMessages = async (req, res) => {
     const messages = await Contact.find().sort({ date: -1 });
     res.status(200).json(messages);
   } catch (error) {
-    res.status(500).json({ error: `Failed to fetch contact messages: ${error.message}` });
+    console.error("Contact list error:", error.message);
+    res.status(500).json({ error: "Failed to fetch contact messages" });
   }
 };
 

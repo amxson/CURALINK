@@ -1,16 +1,16 @@
 const express = require("express");
 const router = express.Router();
-const { auth, isTechnician, isDoctor, ownRecord } = require("../middleware/auth");
+const { auth, isTechnician, isDoctor, selfOrAdmin, patientRecord } = require("../middleware/auth");
 const labController = require("../controllers/labController");
 
 // --- DOCTOR ROUTES ---
 // This was missing! It fixes the 404 on RequestLab.tsx
 router.post("/request", auth, isDoctor, labController.requestLabTest);
-router.get("/doctor-ordered/:doctorId", auth, isDoctor, ownRecord("doctorId"), labController.getDoctorOrderedLabs);
+router.get("/doctor-ordered/:doctorId", auth, isDoctor, selfOrAdmin("doctorId"), labController.getDoctorOrderedLabs);
 
 // --- PATIENT ROUTES ---
 // This was missing! It fixes the 404 on Notifications.tsx
-router.get("/patient/:patientId", auth, ownRecord("patientId"), labController.getPatientLabs);
+router.get("/patient/:patientId", auth, patientRecord("patientId"), labController.getPatientLabs);
 
 router.get("/download/:id", auth, labController.downloadLabReport);
 

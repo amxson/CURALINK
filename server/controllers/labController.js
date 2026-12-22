@@ -1,11 +1,14 @@
 const Lab = require("../models/labModel");
 const Notification = require("../models/notificationModel");
+const { treats } = require("../middleware/auth");
 
 // 1. Doctor requests a lab test
 const requestLabTest = async (req, res) => {
   try {
     const { patientId, testName, category, description } = req.body;
     const doctorId = req.user.userId;
+
+    if (!(await treats(req.user, patientId))) return res.status(403).send("This patient has no appointment with you");
 
     const newTest = new Lab({
       patientId,
@@ -34,6 +37,7 @@ const uploadLabResult = async (req, res) => {
     // We add resultFileName to the destructuring
     const { labId, testResult, resultFile, resultFileName } = req.body;
     const technicianId = req.user.userId;
+    if (typeof resultFile !== "string" || !/^data:(image\/(png|jpeg|webp)|application\/pdf|text\/plain);base64,/.test(resultFile)) return res.status(400).send("Upload a PNG, JPG, WebP or PDF file");
 
     const updatedLab = await Lab.findByIdAndUpdate(
       labId,

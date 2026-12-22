@@ -47,8 +47,9 @@ app.use(cors({
   credentials: true,
 }));
 
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+// Lab reports are capped at 5 MB in the client, about 7 MB once base64 encoded.
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ limit: '100kb', extended: true }));
 
 app.use(session({
   secret: process.env.SESSION_SECRET || process.env.JWT_SECRET_KEY || require("crypto").randomBytes(32).toString("hex"),
@@ -92,9 +93,9 @@ RULES:
 /* ===========================
     FIXED SDK-BASED CHAT ROUTE
 =========================== */
-app.post("/api/chat", async (req, res) => {
+app.post("/api/chat", require("./utils/rateLimit")({ windowMs: 60 * 1000, max: 20 }), async (req, res) => {
   const { prompt } = req.body;
-  if (typeof prompt !== "string" || !prompt.trim()) return res.status(400).json({ error: "Prompt is required" });
+  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 2000) return res.status(400).json({ error: "Prompt is required" });
 
   // 1. Emergency Check
   const emergencyKeywords = ["chest pain", "shortness of breath", "heart attack", "heavy bleeding", "unconscious"];
@@ -131,6 +132,7 @@ app.post("/api/chat", async (req, res) => {
     // Save to session history
     req.session.chat.push({ role: "user", content: prompt });
     req.session.chat.push({ role: "model", content: aiReply });
+    req.session.chat = req.session.chat.slice(-6);
 
     // 4. Regex Matching Engine
     const combinedText = (aiReply + " " + prompt).toLowerCase();
@@ -140,7 +142,7 @@ app.post("/api/chat", async (req, res) => {
     const allDoctors = await Doctor.find({
       isDoctor: true,
       specialization: { $in: matchedSpecs }
-    }).populate("userId");
+    }).populate("userId", "firstname lastname pic role");
 
     const doctorCards = allDoctors.filter(doc => doc.userId).map(doc => {
       // We must ensure the userId object is fully intact
@@ -155,7 +157,6 @@ app.post("/api/chat", async (req, res) => {
           _id: doc.userId._id.toString(),
           firstname: doc.userId.firstname,
           lastname: doc.userId.lastname,
-          email: doc.userId.email,
           pic: doc.userId.pic,
           role: doc.userId.role
         },

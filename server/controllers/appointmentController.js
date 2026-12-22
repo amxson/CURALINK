@@ -1,6 +1,26 @@
 const Appointment = require("../models/appointmentModel");
 const Notification = require("../models/notificationModel");
 const User = require("../models/userModel");
+const Doctor = require("../models/doctorModel");
+
+const notify = (userId, content) => new Notification({ userId, content }).save();
+const fullName = (user) => user ? `${user.firstname} ${user.lastname}` : "a user";
+
+const book = async (req, res, opd) => {
+  const { date, time, doctorId, opdType, roomNumber } = req.body;
+  const userId = req.user.userId;
+  if (typeof date !== "string" || !date || typeof time !== "string" || !time || !require("mongoose").isValidObjectId(doctorId)) return res.status(400).send("Doctor, date and time are required");
+  if (String(doctorId) === String(userId)) return res.status(400).send("You cannot book yourself");
+  const profile = await Doctor.findOne({ userId: doctorId, isDoctor: true }).populate("userId");
+  if (!profile?.userId) return res.status(404).send("Doctor not found");
+
+  const result = await new Appointment({ date, time, doctorId, userId, ...(opd ? { opdType: opdType || profile.specialization, roomNumber } : {}) }).save();
+  const label = opd ? "an OPD appointment" : "an appointment";
+  const patient = await User.findById(userId);
+  await notify(userId, `You booked ${label} with Dr. ${fullName(profile.userId)} for ${date} ${time}`);
+  await notify(doctorId, `You have ${label} with ${fullName(patient)} on ${date} at ${time}`);
+  return res.status(201).send(result);
+};
 
 // Get all appointments with optional search
 const getallappointments = async (req, res) => {
@@ -24,31 +44,7 @@ const getallappointments = async (req, res) => {
 // Book a new appointment
 const bookappointment = async (req, res) => {
   try {
-    const { date, time, doctorId, doctorname } = req.body;
-    const userId = req.user.userId;
-
-    const appointment = new Appointment({
-      date,
-      time,
-      doctorId,
-      userId,
-    });
-
-    const usernotification = new Notification({
-      userId,
-      content: `You booked an appointment with Dr. ${doctorname} for ${date} ${time}`,
-    });
-    await usernotification.save();
-
-    const user = await User.findById(userId);
-    const doctornotification = new Notification({
-      userId: doctorId,
-      content: `You have an appointment with ${user.firstname} ${user.lastname} on ${date} at ${time}`,
-    });
-    await doctornotification.save();
-
-    const result = await appointment.save();
-    return res.status(201).send(result);
+    await book(req, res, false);
   } catch (error) {
     console.error("Error booking appointment:", error);
     res.status(500).send("Unable to book appointment");
@@ -58,24 +54,14 @@ const bookappointment = async (req, res) => {
 // Mark appointment as completed
 const completed = async (req, res) => {
   try {
-    const { appointid, doctorname, doctorId } = req.body;
-    const userId = req.user.userId;
+    if (!req.manages) return res.status(403).send("Only the doctor can complete an appointment");
+    const appointment = req.appointment;
+    appointment.status = "Completed";
+    await appointment.save();
 
-    await Appointment.findByIdAndUpdate(appointid, { status: "Completed" });
-
-    const usernotification = new Notification({
-      userId,
-      content: `Your appointment with ${doctorname} has been completed`,
-    });
-    await usernotification.save();
-
-    const user = await User.findById(userId);
-    const doctornotification = new Notification({
-      userId: doctorId,
-      content: `Your appointment with ${user.firstname} ${user.lastname} has been completed`,
-    });
-    await doctornotification.save();
-
+    const [patient, doctor] = await Promise.all([User.findById(appointment.userId), User.findById(appointment.doctorId)]);
+    await notify(appointment.userId, `Your appointment with Dr. ${fullName(doctor)} has been completed`);
+    await notify(appointment.doctorId, `Your appointment with ${fullName(patient)} has been completed`);
     return res.status(201).send("Appointment completed");
   } catch (error) {
     console.error("Error completing appointment:", error);
@@ -110,35 +96,7 @@ const countCompletedAppointments = async (req, res) => {
 // 1️⃣ Create OPD appointment
 const createOPDAppointment = async (req, res) => {
   try {
-    const { date, time, doctorId, doctorname, opdType, roomNumber } = req.body;
-    const userId = req.user.userId;
-
-    const appointment = new Appointment({
-      date,
-      time,
-      doctorId,
-      userId,
-      opdType,
-      roomNumber,
-    });
-
-    // Notify user
-    const usernotification = new Notification({
-      userId,
-      content: `You booked an OPD appointment with Dr. ${doctorname} for ${date} ${time}`,
-    });
-    await usernotification.save();
-
-    // Notify doctor
-    const user = await User.findById(userId);
-    const doctornotification = new Notification({
-      userId: doctorId,
-      content: `You have an OPD appointment with ${user.firstname} ${user.lastname} on ${date} at ${time}`,
-    });
-    await doctornotification.save();
-
-    const result = await appointment.save();
-    return res.status(201).send(result);
+    await book(req, res, true);
   } catch (error) {
     console.error("Error booking OPD appointment:", error);
     res.status(500).send("Unable to book OPD appointment");
@@ -169,9 +127,10 @@ const getOPDAppointments = async (req, res) => {
 // 3️⃣ Update OPD status
 const updateOPDStatus = async (req, res) => {
   try {
-    const { appointmentId, status } = req.body;
+    const { status } = req.body;
+    if (!status) return res.status(400).send("Status is required");
     const appointment = await Appointment.findByIdAndUpdate(
-      appointmentId,
+      req.appointment._id,
       { status },
       { new: true }
     ).populate("doctorId userId");
@@ -179,17 +138,8 @@ const updateOPDStatus = async (req, res) => {
     if (!appointment) return res.status(404).send("Appointment not found");
 
     // Notify user and doctor
-    const usernotification = new Notification({
-      userId: appointment.userId,
-      content: `Your OPD appointment with Dr. ${appointment.doctorId.firstname} ${appointment.doctorId.lastname} is now ${status}`,
-    });
-    await usernotification.save();
-
-    const doctornotification = new Notification({
-      userId: appointment.doctorId,
-      content: `OPD appointment with ${appointment.userId.firstname} ${appointment.userId.lastname} is now ${status}`,
-    });
-    await doctornotification.save();
+    await notify(req.appointment.userId, `Your OPD appointment with Dr. ${fullName(appointment.doctorId)} is now ${status}`);
+    await notify(req.appointment.doctorId, `OPD appointment with ${fullName(appointment.userId)} is now ${status}`);
 
     return res.send(appointment);
   } catch (error) {
@@ -203,11 +153,11 @@ const updateOPDStatus = async (req, res) => {
 // Update Appointment Status (Accept, Cancel, etc.)
 const updateStatus = async (req, res) => {
   try {
-    const { appointid, status } = req.body; // status: "Accepted" | "Cancelled" | "Completed"
-    const userId = req.user.userId;
+    const { status } = req.body;
+    if (!status) return res.status(400).send("Status is required");
 
     const appointment = await Appointment.findByIdAndUpdate(
-      appointid,
+      req.appointment._id,
       { status },
       { new: true }
     ).populate("userId doctorId");
@@ -215,12 +165,7 @@ const updateStatus = async (req, res) => {
     if (!appointment) return res.status(404).send("Appointment not found");
 
 
-    const content = `Your appointment with Dr. ${appointment.doctorId.firstname} is now ${status}`;
-    const usernotification = new Notification({
-      userId: appointment.userId._id,
-      content: content,
-    });
-    await usernotification.save();
+    await notify(req.appointment.userId, `Your appointment with Dr. ${fullName(appointment.doctorId)} is now ${status}`);
 
     return res.status(200).send(`Appointment ${status}`);
   } catch (error) {
@@ -232,8 +177,7 @@ const updateStatus = async (req, res) => {
 
 const deleteAppointment = async (req, res) => {
   try {
-    const { appointid } = req.body;
-    await Appointment.findByIdAndDelete(appointid);
+    await Appointment.findByIdAndDelete(req.appointment._id);
     return res.status(200).send("Appointment discarded successfully");
   } catch (error) {
     res.status(500).send("Unable to discard appointment");
