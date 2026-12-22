@@ -8,7 +8,7 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: CLIENT_URL
-        value: https://curalink.vercel.app
+        value: https://curalink.amarasfaw.com
       - key: MONGO_URI
         sync: false
       - key: JWT_SECRET_KEY

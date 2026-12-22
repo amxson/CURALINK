@@ -2,7 +2,7 @@ import React, { useEffect, useState, ChangeEvent, FormEvent, useCallback } from 
 import axios from "axios";
 import toast from "react-hot-toast";
 import { useDispatch, useSelector } from "react-redux";
-import { FaUser, FaEnvelope, FaMapMarkerAlt, FaPhoneAlt, FaCamera, FaLock } from "react-icons/fa";
+import { FaUser, FaEnvelope, FaMapMarkerAlt, FaPhoneAlt, FaCamera } from "react-icons/fa";
 import { setLoading } from "../redux/reducers/rootSlice";
 import Loading from "./Loading";
 import fetchData from "../helper/apiCall";
@@ -100,16 +100,13 @@ const Aprofile: React.FC = () => {
 
   const formSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const { password, confpassword, ...details } = formDetails;
-
-    if (password && password.length < 5) return toast.error("Password too short");
-    if (password !== confpassword) return toast.error("Passwords do not match");
+    const { password: _p, confpassword: _c, ...details } = formDetails;
 
     try {
       await toast.promise(
         axios.put(
           "/api/user/updateprofile",
-          { ...details, password, pic: file },
+          { ...details, pic: file },
           { headers: { Authorization: `Bearer ${token}` } }
         ),
         {
@@ -118,7 +115,6 @@ const Aprofile: React.FC = () => {
           error: "Update failed",
         }
       );
-      setFormDetails(prev => ({ ...prev, password: "", confpassword: "" }));
     } catch (error) {
       console.error(error);
     }
@@ -199,17 +195,8 @@ const Aprofile: React.FC = () => {
               <textarea name="address" rows={2} value={formDetails.address} onChange={inputChange}></textarea>
             </div>
 
-            <h3 className="section-title" style={{ marginTop: '2rem' }}><FaLock /> Security</h3>
-            <div className="form-row">
-              <div className="input-group">
-                <label>New Password</label>
-                <input type="password" name="password" value={formDetails.password} onChange={inputChange} placeholder="Leave blank to keep current" />
-              </div>
-              <div className="input-group">
-                <label>Confirm Password</label>
-                <input type="password" name="confpassword" value={formDetails.confpassword} onChange={inputChange} />
-              </div>
-            </div>
+
+            <p><a href="/ChangePassword">Change password</a></p>
 
             <button type="submit" className="update-btn">Save Profile Changes</button>
           </form>

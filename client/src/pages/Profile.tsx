@@ -91,7 +91,7 @@ const Profile: React.FC = () => {
   };
 
   const validateForm = () => {
-    const { email, mobile, age, password, confpassword } = formDetails;
+    const { email, mobile, age } = formDetails;
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     const mobileRegex = /^\d{10,14}$/;
     const ageRegex = /^(?:1[89]|[2-9]\d)$/;
@@ -102,10 +102,6 @@ const Profile: React.FC = () => {
       return toast.error("Please enter a valid phone number (10-14 digits).");
     } else if (!age || !ageRegex.test(age)) {
       return toast.error("Age must be a valid number between 18 and 99.");
-    } else if (password.length < 5) {
-      return toast.error("Password must be at least 5 characters long.");
-    } else if (password !== confpassword) {
-      return toast.error("Passwords do not match.");
     }
     return true;
   };
@@ -123,13 +119,12 @@ const Profile: React.FC = () => {
         mobile,
         address,
         gender,
-        password,
       } = formDetails;
 
       await toast.promise(
         axios.put(
           "/api/user/updateprofile",
-          { firstname, lastname, age, mobile, address, gender, email, password },
+          { firstname, lastname, age, mobile, address, gender, email },
           {
             headers: {
               authorization: `Bearer ${localStorage.getItem("token")}`,
@@ -143,7 +138,6 @@ const Profile: React.FC = () => {
         }
       );
 
-      setFormDetails({ ...formDetails, password: "", confpassword: "" });
     } catch (error) {
       console.error("Error updating profile:", error);
       toast.error("Unable to update profile");
@@ -225,24 +219,6 @@ const Profile: React.FC = () => {
                 onChange={inputChange}
                 rows={2}
               />
-              <div className="form-same-row">
-                <input
-                  type="password"
-                  name="password"
-                  className="form-input"
-                  placeholder="Enter your password"
-                  value={formDetails.password}
-                  onChange={inputChange}
-                />
-                <input
-                  type="password"
-                  name="confpassword"
-                  className="form-input"
-                  placeholder="Confirm your password"
-                  value={formDetails.confpassword}
-                  onChange={inputChange}
-                />
-              </div>
               <button type="submit" className="btn form-btn">
                 Update
               </button>

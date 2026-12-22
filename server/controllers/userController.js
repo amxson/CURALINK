@@ -113,19 +113,13 @@ const register = async (req, res) => {
 // Update user profile
 const updateprofile = async (req, res) => {
   try {
-    const { password, ...updateFields } = req.body;
+    const updateFields = req.body;
     const allowed = ["firstname", "lastname", "age", "gender", "mobile", "address", "pic"];
     let updateData = Object.fromEntries(Object.entries(updateFields).filter(([key]) => allowed.includes(key)));
 
 
     if (updateData.pic === "") delete updateData.pic;
     if (updateData.pic && !safePicture(updateData.pic)) return res.status(400).send("Invalid profile picture");
-
-    if (password) {
-      if (!goodPassword(password)) return res.status(400).send("Password must be 5 to 72 characters");
-      const hashedPass = await bcrypt.hash(password, 10);
-      updateData.password = hashedPass;
-    }
 
     if (!req.user || !req.user.userId) {
       console.error("User not authenticated"); // Debugging line
